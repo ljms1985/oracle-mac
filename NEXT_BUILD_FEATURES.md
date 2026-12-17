@@ -3,6 +3,8 @@
 **Status: DEFERRED — not building now.**
 Lorenza, 2026-11-24 18:06 EST: *"We're not going to build it now but when we do make another build all of these changes will be implemented."*
 
+**SCOPE CHANGE 2026-11-24 22:01 EST — PIXY is Windows-only:** all PIXY camera work (Harmony tracking, PIXY PTZ, pan-and-describe, camera watch with the PIXY) is Windows only and was REMOVED from this Mac build on 2026-11-24/25 (`camera.py`, `tracking.py`, `face_profiles.py`, `test_tracking_faces.py` deleted; the Mac GUI camera card, watch, PTZ, track, enrol and pan-and-describe code removed; spec + `NSCameraUsageDescription` removed). The camera items in the checklist below are therefore **Windows-only and do NOT apply to the Mac build** — do not re-port them. Windows/Mac parity still applies to everything else (avatar, voice, job-hunting, memory, GUI).
+
 When Lorenza says go, the next build implements **all** of the items below
 automatically, by default — not optional, not a plugin, nothing she has to
 turn on or ask for again. **Release gate: verify every item is present and

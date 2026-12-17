@@ -1024,3 +1024,27 @@ right away. Tell me the site and username so I can log in myself.
 Never invent an existing password: if a site wants my existing login,
 stop and ask me.
 """
+
+
+# ---- open_program (v1.1.0, macOS equivalent of the Windows browser fix) ----
+_BROWSER_APPS = {
+    "internet explorer": "Safari", "ie": "Safari", "browser": "Safari",
+    "safari": "Safari", "edge": "Microsoft Edge", "microsoft edge": "Microsoft Edge",
+    "chrome": "Google Chrome", "google chrome": "Google Chrome", "firefox": "Firefox",
+}
+
+def open_program(name):
+    """Open an application by name on macOS. Retired/unknown browser
+    names map to Safari with an honest note. Returns a status string."""
+    key = str(name or "").strip().lower()
+    app = _BROWSER_APPS.get(key, str(name or "").strip())
+    note = ""
+    if key in ("internet explorer", "ie"):
+        note = " Internet Explorer is retired; opened Safari instead."
+    try:
+        r = subprocess.run(["open", "-a", app], capture_output=True, text=True, timeout=15)
+        if r.returncode == 0:
+            return f"Opened {app}.{note}"
+        return f"Could not open {app}: {(r.stderr or '').strip()[:200]}"
+    except Exception as e:
+        return f"Could not open {app}: {e}"

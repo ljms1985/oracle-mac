@@ -10,11 +10,10 @@ How a repair session works (the way you asked for it):
      It does not dump a 20-step list and leave you to it - it follows
      what you are doing, step by step, until the repair is done or
      you decide to stop / send it for professional repair.
-  3. While you work, Oracle can watch via the PIXY camera (camera.py):
-     point the camera at the board, and it will describe what it sees
-     - burnt marks, swollen caps, broken solder, loose connectors -
-     using OpenAI Vision, only when you ask it to look, or when you
-     say "look at this".
+  3. While you work, describe what you see on the board in words
+     — burnt marks, swollen caps, broken solder, loose connectors —
+     and Oracle works from your description. (Camera board-look via
+     the PIXY is Windows-only; this Mac build has no camera.)
   4. If Oracle does not know a model-specific fact (a power supply
      spec, a fuse location, a reset sequence), it searches the web
      (monitor.py's web_search) for that model + symptom, and tells
@@ -123,27 +122,15 @@ class RepairSession:
             return []
 
     def look_at_board(self):
-        """Capture a camera snapshot and describe it with vision, if available."""
-        try:
-            from camera import CameraController, describe_snapshot
-            import cv2
-            ctrl = CameraController()
-            ctrl.open()
-            frame = ctrl.read()
-            ctrl.close()
-            if frame is None:
-                self.tell("I could not capture a camera frame. Check the PIXY is plugged in and not in use by another app.")
-                return None
-            path = REPAIRS_DIR / f"board-{datetime.now().strftime('%Y%m%d-%H%M%S')}.jpg"
-            cv2.imwrite(str(path), frame)
-            self.tell(f"Snapshot saved to {path}. Asking vision to describe it - look for burnt marks, swollen capacitors, cracked solder, or loose connectors.")
-            desc = describe_snapshot(path)
-            self.tell(f"What I see in the board photo: {desc}")
-            self.tell("Tell me if that matches what you see, and point the camera closer to any area you want me to look at again.")
-            return desc
-        except Exception as e:
-            self.tell(f"Camera look failed: {e}. Describe what you see to me in words, and I will work from that.")
-            return None
+        """Camera board-look is Windows-only (PIXY, 2026-11-24) —
+        this Mac build has no camera. Asks for a words description
+        instead, so the repair flow can continue."""
+        self.tell("Camera board-look is only on the Windows build — "
+                  "this Mac has no camera in Oracle. Describe what "
+                  "you see on the board in words (burnt marks, "
+                  "swollen caps, cracked solder, loose connectors) "
+                  "and I will work from that.")
+        return None
 
 
 def apollo_twin_usb_wont_turn_on():

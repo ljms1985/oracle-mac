@@ -1,5 +1,5 @@
 """
-Voice for Oracle on macOS - speak replies and listen continuously, no wake word.
+Voice for Oracle on macOS - speak replies and listen with wake-word gating (responds only to "Oracle").
 
 Speech (v1.0.6 design, mirrors the Windows v1.0.6 design):
   * Default when OPENAI_API_KEY is set: OpenAI TTS (model tts-1,
@@ -59,6 +59,8 @@ import io
 import json
 import math
 import os
+import re
+import time
 import threading
 import urllib.error
 import urllib.request
@@ -587,3 +589,96 @@ def listen_once(timeout=10, phrase_time_limit=30):
     except Exception:
         return ""
     return transcribe_wav_bytes(wav_bytes)
+
+
+# ---- Wake-word gate (v1.1.0, ported from Windows 2026-12-14 fix) ----
+# Oracle "constantly hearing things I'm not saying", even in silence.
+# Root cause: the mic fed Whisper continuously with a low energy
+# threshold, Whisper hallucinates stock phrases on silence/noise,
+# and EVERY transcript was passed to the agent as user speech.
+# Fix: a transcript only counts as speech to Oracle if it contains
+# the wake word, or arrives inside WAKE_FOLLOWUP_SECONDS after the
+# last accepted exchange (so a conversation does not need the name
+# in every sentence). The GUI refreshes the window when a reply
+# finishes speaking, so thinking/speaking time does not eat it.
+
+WAKE_WORD = "oracle"
+WAKE_FOLLOWUP_SECONDS = 45.0
+
+# Stock phrases Whisper invents on silence, clicks, and room noise
+# (all seen in voice-listening.log). Exact-match only, and only
+# rejected outside the follow-up window, so a real "thank you"
+# mid-conversation still works.
+_HALLUCINATION_PHRASES = {
+    "thank you", "thanks", "thanks for watching",
+    "thank you for watching", "please leave a like",
+    "leave a like", "please subscribe", "subscribe",
+    "subscribe to my channel", "also make sure you subscribe to my channel for more videos",
+    "you", "uh", "um", "uh huh", "hmm", "bye", "bye bye",
+    "applause", "contestants applauding", "oh", "ohhh", "woo",
+    "absolutely", "sounds good", "okay", "ok",
+}
+
+# Filler-only transcripts are dropped even inside the window: they
+# carry no instruction and are the most common noise artefacts.
+_FILLER_ONLY = {"uh", "um", "uh huh", "hmm", "you"}
+
+
+def _normalize_words(text):
+    low = re.sub(r"[^a-z0-9' ]+", " ", str(text or "").lower())
+    return re.sub(r"\s+", " ", low).strip()
+
+
+def contains_wake_word(text):
+    """True if the transcript addresses Oracle by name.
+
+    Word-boundary match on "oracle" (Whisper hears the
+    name reliably; it is in the transcription prompt). Deliberately
+    no fuzzy phrases like "or a call" — that is ordinary speech and
+    would re-open the phantom-response problem."""
+    words = _normalize_words(text).split()
+    return WAKE_WORD in words
+
+
+class WakeGate:
+    """Decides whether a transcript is speech TO Oracle.
+
+    should_respond(text) -> (bool, reason) where reason is one of
+    "wake-word", "follow-up", "no-wake-word", "hallucination",
+    "filler", "empty". Accepted speech (re)opens the follow-up
+    window; refresh() reopens it too (GUI calls it when a reply
+    finishes, so Lorenza gets the full window to answer)."""
+
+    def __init__(self, followup_seconds=WAKE_FOLLOWUP_SECONDS):
+        self.followup_seconds = float(followup_seconds)
+        self._awake_until = 0.0
+        self._lock = threading.Lock()
+
+    def refresh(self, now=None):
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            self._awake_until = now + self.followup_seconds
+
+    def is_awake(self, now=None):
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            return now < self._awake_until
+
+    def should_respond(self, text, now=None):
+        now = time.monotonic() if now is None else now
+        norm = _normalize_words(text)
+        if not norm:
+            return False, "empty"
+        if contains_wake_word(text):
+            self.refresh(now)
+            return True, "wake-word"
+        if self.is_awake(now):
+            if norm in _FILLER_ONLY:
+                return False, "filler"
+            self.refresh(now)
+            return True, "follow-up"
+        if norm in _HALLUCINATION_PHRASES:
+            return False, "hallucination"
+        return False, "no-wake-word"
+
+

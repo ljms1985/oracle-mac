@@ -114,10 +114,10 @@ try:
 except Exception:
     monitor_mod = None
 
-try:
-    import camera as camera_mod
-except Exception:
-    camera_mod = None
+# PIXY camera features are Windows-only (Lorenza, 2026-11-24):
+# camera watch, Harmony tracking, PTZ, pan-and-describe and the
+# camera preview were removed from this Mac build. The Mac keeps
+# only its generic behaviour (voice, avatar, memory, job-hunting).
 
 try:
     import identity as identity_mod
@@ -206,10 +206,6 @@ class OracleGUI:
         self._avatar_drag = None
         self._load_key_from_keychain()
         self.listen_thread = None
-        self.watcher = None
-        self.camera_controller = None
-        # Auto-track defaults ON when the camera is on (v1.0.8-mac, item 7).
-        self.auto_track_enabled = True
         self.stars = [(random.random(), random.random(), random.choice([1, 1, 2]))
                       for _ in range(90)]
         self.avatar_photo = None      # normal avatar PhotoImage
@@ -250,16 +246,8 @@ class OracleGUI:
             src = self._key_source or "a key file or Keychain"
             self.append("system", f"API key loaded from {src} — {self._api_key_status_text()}. If replies fail, tell Lorenza exactly what this line says.")
 
-        # Camera watch is ALWAYS ON from startup (2026-11-24, Lorenza,
-        # parity with Windows): starts in a worker thread at launch,
-        # retries every 30 s if the camera is busy / fails to open.
-        # _build_cam_preview() adds the small live preview box in
-        # the lower right corner, on the same feed watch is using.
-        self._camera_watch_user_stopped = False
-        self._cam_preview_photo = None
-        self._cam_preview_label = None
-        self._build_cam_preview()
-        self._start_camera_watch_auto()
+        # No camera on this Mac build (PIXY is Windows-only,
+        # 2026-11-24) — no watch auto-start, no preview box.
 
     # ------------------------------------------------------------ avatar
     def _load_avatar(self):
@@ -432,43 +420,14 @@ class OracleGUI:
                  font=("Helvetica Neue", 8), fg=t["muted"], bg=t["panel"],
                  wraplength=200, justify="left").pack(anchor="w", pady=(2, 0))
 
-        cam_card = self._card(deck, "◎  VISION  •  PIXY")
-        self.watch_btn = self._btn(cam_card, "Start camera watch", self.toggle_watch)
-        self.watch_btn.pack(fill="x", pady=2)
-        ptz = tk.Frame(cam_card, bg=t["panel"])
-        ptz.pack(fill="x", pady=4)
-        for i, (label, args) in enumerate([
-                ("◀ Pan", (-20, 0, 0.0)), ("Pan ▶", (20, 0, 0.0)),
-                ("▲ Tilt", (0, 10, 0.0)), ("▼ Tilt", (0, -10, 0.0)),
-                ("Zoom +", (0, 0, 0.1)), ("Zoom −", (0, 0, -0.1))]):
-            b = self._btn(ptz, label, lambda a=args: self.camera_ptz(*a), small=True)
-            b.grid(row=i // 2, column=i % 2, sticky="ew", padx=2, pady=2)
-        ptz.grid_columnconfigure(0, weight=1)
-        ptz.grid_columnconfigure(1, weight=1)
-        priv = self._btn(cam_card, "Privacy mode", self.camera_privacy)
-        priv.pack(fill="x", pady=2)
-        self._btn(cam_card, "Test camera (grab a frame)", self.test_camera_gui).pack(fill="x", pady=2)
-        self._btn(cam_card, "Pan & describe what you see", self.pan_describe_gui).pack(fill="x", pady=2)
-        # Auto-track toggle (v1.0.8-mac, item 7) — default ON.
-        self.track_btn = self._btn(cam_card, "Auto-Track: ON", self.toggle_autotrack)
-        self.track_btn.pack(fill="x", pady=2)
-        self.track_label = tk.Label(cam_card, text="Tracking: —", font=("Helvetica Neue", 9, "bold"),
-                                    fg=t["muted"], bg=t["panel"])
-        self.track_label.pack(anchor="w", pady=(4, 0))
-        self.cam_label = tk.Label(cam_card, text="Camera: OFF", font=("Helvetica Neue", 9, "bold"),
-                                  fg=t["muted"], bg=t["panel"])
-        self.cam_label.pack(anchor="w", pady=(4, 0))
-
         rep_card = self._card(deck, "⬢  REPAIR")
         self._btn(rep_card, "Start Apollo Twin repair", self.start_repair_gui).pack(fill="x", pady=2)
-        self._btn(rep_card, "Look at board", self.look_at_board_gui).pack(fill="x", pady=2)
         tk.Label(rep_card, text="One question at a time, camera-assisted, web search when needed.",
                  font=("Helvetica Neue", 8), fg=t["muted"], bg=t["panel"],
                  wraplength=200, justify="left").pack(anchor="w", pady=(2, 0))
 
         people_card = self._card(deck, "◐  PEOPLE  •  HOME MODE")
         self._btn(people_card, "Enroll voice", self.enroll_voice_gui).pack(fill="x", pady=2)
-        self._btn(people_card, "Enroll face (camera)", self.enroll_face_gui).pack(fill="x", pady=2)
         self._btn(people_card, "List enrolled",
                   lambda: self.append("system", f"Enrolled (local only): {identity_mod.list_identities() if identity_mod else 'identity module missing'}")).pack(fill="x", pady=2)
         self._btn(people_card, "Delete identity", self.delete_identity_gui).pack(fill="x", pady=2)
@@ -1222,31 +1181,6 @@ class OracleGUI:
         except Exception:
             pass
 
-    def test_camera_gui(self):
-        if camera_mod is None:
-            self.append("system", "camera.py not found, or OpenCV is not installed.")
-            return
-        self.append("system", "Testing camera — trying every camera index and backend until one returns a real frame…")
-        def _run():
-            try:
-                ctrl = camera_mod.CameraController()
-                ctrl.open()
-                frame = ctrl.read()
-                if frame is None:
-                    self.root.after(0, lambda: self.append("system", "Camera test failed: opened but returned no frame."))
-                    return
-                import cv2 as _cv
-                from pathlib import Path as _P
-                out = _P(__file__).resolve().parent / "alerts" / "test-frame.jpg"
-                out.parent.mkdir(exist_ok=True)
-                _cv.imwrite(str(out), frame)
-                ctrl.close()
-                self.root.after(0, lambda: self.append("system", f"Camera works — a real frame was grabbed and saved at: {out}"))
-            except Exception as e:
-                self.root.after(0, lambda err=e: self.append("system", f"Camera test failed: {err}"))
-        threading.Thread(target=_run, daemon=True).start()
-
-    # ------------------------------------------------------------ actions
     def toggle_speak(self):
         self.speak_replies = not self.speak_replies
         self.speak_btn.config(text=f"Speak replies: {'ON' if self.speak_replies else 'OFF'}")
@@ -1259,9 +1193,9 @@ class OracleGUI:
                 self.always_listen = False
                 return
             self.listen_btn.config(text="Always listen: ON", bg=self.t["danger"])
-            self.listen_label.config(text="● LISTENING - mic is on")
+            self.listen_label.config(text="● WAKE-WORD LISTEN - say Oracle")
             self.mic_pill.config(text="MIC: ON", fg=self.t["danger"])
-            self.append("system", "Always listening is ON. I will respond to speech with no wake word. Tap the button again to pause it instantly.")
+            self.append("system", "Wake-word listening is ON. Say Oracle to wake me; I ignore speech that is not addressed to me. Tap the button again to pause it instantly.")
             if self.listen_thread is None or not self.listen_thread.is_alive():
                 self.listen_thread = threading.Thread(target=self._listen_loop, daemon=True)
                 self.listen_thread.start()
@@ -1279,6 +1213,14 @@ class OracleGUI:
                 continue
             heard = voice_mod.listen_once(timeout=10, phrase_time_limit=30)
             if heard and self.always_listen:
+                gate = getattr(self, "_wake_gate", None)
+                if gate is None and hasattr(voice_mod, "WakeGate"):
+                    gate = self._wake_gate = voice_mod.WakeGate()
+                if gate is not None:
+                    ok, reason = gate.should_respond(heard)
+                    if not ok:
+                        print(f"[voice] HEARD-IGNORED ({reason}): {heard!r}")
+                        continue
                 self.root.after(0, lambda h=heard: self.handle_user_text(h, spoken=True))
 
     def check_improvements(self):
@@ -1294,240 +1236,7 @@ class OracleGUI:
                 self.root.after(0, lambda: self.append("system", f"Improvement check failed: {e}"))
         threading.Thread(target=_run, daemon=True).start()
 
-    # ------------------------------------------------ camera watch: ALWAYS ON
-    # Camera watch is ALWAYS ON from startup (2026-11-24, Lorenza,
-    # parity with Windows). Before this, watch was manual-only:
-    # watcher started as None, "Camera: OFF", until the user clicked
-    # "Start camera watch". Now the GUI starts watch itself at
-    # launch, in a worker thread, and retries every 30 s if the
-    # camera is busy / fails to open — never silently off. The user
-    # can still stop it (button / Privacy mode); that sets
-    # _camera_watch_user_stopped, which stops the retry loop too.
-    def _start_watch(self):
-        """Create the controller + Watcher and start it. Returns the
-        start message. Raises on failure, leaving watcher None.
-        Callable from any thread; UI updates are separate."""
-        if camera_mod is None:
-            raise RuntimeError("camera.py not found, or OpenCV is not installed. Run: pip3 install opencv-python")
-        controller = camera_mod.CameraController()
-        watcher = camera_mod.Watcher(
-            controller=controller,
-            on_alert=lambda txt: self.root.after(0, lambda: self.append("system", txt)),
-            on_track=lambda info: self.root.after(0, lambda: self._on_track_update(info)),
-        )
-        try:
-            msg = watcher.start()
-        except Exception:
-            try:
-                controller.close()
-            except Exception:
-                pass
-            raise
-        self.camera_controller = controller
-        self.watcher = watcher
-        return msg
-
-    def _apply_watch_on(self, msg):
-        """Main-thread UI for watch running."""
-        if self.watcher is None:
-            return  # user stopped it between start and this UI update
-        # Auto-track defaults ON when the camera is on (item 7).
-        try:
-            self.watcher.set_auto_track(self.auto_track_enabled)
-            self._refresh_track_button()
-            self._on_track_update({})
-        except Exception:
-            pass
-        self.watch_btn.config(text="Stop camera watch", bg=self.t["danger"])
-        self.cam_label.config(text="Camera: WATCHING", fg=self.t["danger"])
-        self.cam_pill.config(text="CAM: ON", fg=self.t["danger"])
-        self.append("system", msg + " Motion alerts will be emailed if SMTP is set, otherwise they appear here and in alerts/.")
-
-    def _apply_watch_off(self, msg="Watcher stopped."):
-        """Main-thread UI for watch stopped by the user."""
-        try:
-            self.track_label.config(text="Tracking: —", fg=self.t["muted"])
-        except Exception:
-            pass
-        self.watch_btn.config(text="Start camera watch", bg=self.t["panel2"])
-        self.cam_label.config(text="Camera: OFF", fg=self.t["muted"])
-        self.cam_pill.config(text="CAM: OFF", fg=self.t["muted"])
-        self.append("system", msg)
-
-    def _apply_watch_failed(self, short, attempt):
-        """Main-thread UI for a failed auto-start attempt. Shows the
-        failure plainly (never silently off) and that it retries."""
-        self.watch_btn.config(text="Start camera watch", bg=self.t["panel2"])
-        self.cam_label.config(text=f"Camera: OFF — retrying ({attempt})", fg=self.t["danger"])
-        self.cam_pill.config(text="CAM: OFF", fg=self.t["muted"])
-        if attempt == 1:
-            self.append("system", f"Camera watch could not start: {short}. Retrying every 30 seconds — if it stays off, close other camera apps, or unplug and replug the camera.")
-
-    def _start_camera_watch_auto(self):
-        """Start camera watch at launch, in a worker thread, so a
-        slow camera probe never blocks the GUI from opening."""
-        if camera_mod is None:
-            self.cam_label.config(text="Camera: OFF — camera.py missing", fg=self.t["danger"])
-            self.cam_pill.config(text="CAM: OFF", fg=self.t["muted"])
-            self.append("system", "Camera watch is off: camera.py not found, or OpenCV is not installed. Run: pip3 install opencv-python")
-            self._log_gui("CAMERA WATCH AUTO-START FAILED: camera module not available")
-            return
-        self._camera_watch_user_stopped = False
-        self.cam_label.config(text="Camera: STARTING…", fg=self.t["accent"])
-        self.cam_pill.config(text="CAM: …", fg=self.t["muted"])
-        threading.Thread(target=self._camera_watch_auto_loop, daemon=True).start()
-
-    def _camera_watch_auto_loop(self):
-        """Retry loop: start watch, retry every 30 s on failure until
-        it opens, the user stops it, or Privacy mode is used."""
-        attempt = 0
-        while not self._camera_watch_user_stopped:
-            if self.watcher is not None:
-                return
-            attempt += 1
-            try:
-                msg = self._start_watch()
-                self._log_gui(f"CAMERA WATCH AUTO-STARTED: {msg}")
-                self._post_ui(lambda m=msg: self._apply_watch_on(m))
-                return
-            except Exception as e:
-                err = " ".join(str(e).split())
-                self._log_gui(f"CAMERA WATCH AUTO-START FAILED (attempt {attempt}): {err}")
-                short = err if len(err) <= 120 else err[:117] + "…"
-                self._post_ui(lambda s=short, a=attempt: self._apply_watch_failed(s, a))
-                for _ in range(60):  # 30 s, checked every 0.5 s so Stop/Privacy stops it promptly
-                    if self._camera_watch_user_stopped or self.watcher is not None:
-                        return
-                    time.sleep(0.5)
-
-    def toggle_watch(self):
-        if camera_mod is None:
-            self.append("system", "camera.py not found, or OpenCV is not installed. Run: pip3 install opencv-python")
-            return
-        if self.watcher is None:
-            self._camera_watch_user_stopped = False
-            try:
-                msg = self._start_watch()
-                self._apply_watch_on(msg)
-                self._log_gui(f"CAMERA WATCH STARTED (button): {msg}")
-            except Exception as e:
-                self._log_gui(f"CAMERA WATCH START FAILED (button): {e}")
-                self.append("system", f"Could not start camera: {e}")
-                self.watcher = None
-                self.camera_controller = None
-        else:
-            self._camera_watch_user_stopped = True
-            msg = self.watcher.stop()
-            self.watcher = None
-            self._apply_watch_off(msg)
-            self._log_gui("CAMERA WATCH STOPPED by user")
-
-    # ------------------------------------------------ camera preview box
-    # Small live preview in the lower right corner (2026-11-24,
-    # Lorenza, parity with Windows). Same feed watch is using
-    # (camera.latest_frame) — no second camera open. place()
-    # overlay, anchored to the window's lower right, just above the
-    # input bar so it never covers SEND. Shows a plain message in
-    # the box when there is no frame yet / the camera is off.
-    def _build_cam_preview(self):
-        frame = tk.Frame(self.root, bg=self.t["panel"], padx=1, pady=1)
-        frame.place(relx=1.0, rely=1.0, x=-12, y=-62, anchor="se", width=232, height=152)
-        tk.Label(frame, text="CAMERA", font=("Helvetica Neue", 8, "bold"),
-                 fg=self.t["accent"], bg=self.t["panel"]).pack(anchor="w", padx=4)
-        self._cam_preview_label = tk.Label(
-            frame, text="Camera starting…", font=("Helvetica Neue", 9),
-            fg=self.t["muted"], bg="#000000", width=28, height=7)
-        self._cam_preview_label.pack(fill="both", expand=True, padx=4, pady=(0, 4))
-        self._update_cam_preview()
-
-    def _update_cam_preview(self):
-        try:
-            frame = None
-            if camera_mod is not None:
-                frame = getattr(camera_mod, "latest_frame", None)
-            if frame is not None and Image is not None and self._cam_preview_label is not None:
-                rgb = frame[:, :, ::-1].copy()
-                img = Image.fromarray(rgb)
-                img = img.resize((224, 126), Image.LANCZOS)
-                photo = ImageTk.PhotoImage(img)
-                self._cam_preview_photo = photo
-                self._cam_preview_label.config(image=photo, text="")
-            elif self._cam_preview_label is not None:
-                if self.watcher is None:
-                    msg = "Camera off" if self._camera_watch_user_stopped else "Camera starting…"
-                else:
-                    msg = "Camera on — waiting for frames…"
-                self._cam_preview_label.config(image="", text=msg)
-        except Exception as e:
-            try:
-                if self._cam_preview_label is not None:
-                    self._cam_preview_label.config(image="", text=f"Camera preview error: {e}")
-            except Exception:
-                pass
-        try:
-            self.root.after(200, self._update_cam_preview)
-        except Exception:
-            pass
-
-    def camera_ptz(self, pan, tilt, zoom):
-        if self.camera_controller is None:
-            self.append("system", "Start camera watch first, then use PTZ. Note: PIXY motor control is officially via EMEET Studio - OpenCV PTZ may be ignored, in which case Oracle uses digital framing and the camera's own AI tracking.")
-            return
-        result = self.camera_controller.ptz(pan_delta=pan, tilt_delta=tilt, zoom_delta=zoom)
-        self.append("system", f"PTZ: pan {result['pan']}°, tilt {result['tilt']}°, zoom {result['zoom']}x. UVC pan/tilt/zoom worked: {result['uvc_pan_ok']}/{result['uvc_tilt_ok']}/{result['uvc_zoom_ok']}. {result['note']}")
-
-    def camera_privacy(self):
-        # Privacy also stops the auto-start retry loop, so watch does
-        # not come back on by itself after the user chose privacy.
-        self._camera_watch_user_stopped = True
-        if self.watcher is not None:
-            self.toggle_watch()
-        if self.camera_controller is not None:
-            self.append("system", self.camera_controller.privacy_mode())
-        else:
-            self.append("system", "Privacy mode: camera watch is off. Tilt the PIXY down manually, or unplug it, for guaranteed privacy.")
-        self.cam_label.config(text="Camera: PRIVACY", fg=self.t["good"])
-        self.cam_pill.config(text="CAM: PRIVACY", fg=self.t["good"])
-
-    # ------------------------------------------------ auto-track (v1.0.8-mac, item 7)
-    def _refresh_track_button(self):
-        try:
-            self.track_btn.config(
-                text=f"Auto-Track: {'ON' if self.auto_track_enabled else 'OFF'}")
-        except Exception:
-            pass
-
-    def toggle_autotrack(self):
-        self.auto_track_enabled = not self.auto_track_enabled
-        if self.watcher is not None:
-            self.append("system", self.watcher.set_auto_track(self.auto_track_enabled))
-        else:
-            self.append("system", f"Auto-Track will be {'ON' if self.auto_track_enabled else 'OFF'} when you start camera watch.")
-        self._refresh_track_button()
-        self._on_track_update({})
-
-    def _on_track_update(self, _info):
-        """Watcher thread -> main thread: show who is tracked/identified."""
-        try:
-            if self.watcher is not None:
-                text = self.watcher.track_status_text()
-            else:
-                text = "Tracking: —"
-            self.track_label.config(text=text)
-        except Exception:
-            pass
-
-    def enroll_face_gui(self):
-        """Enrol the face currently on camera (local only, item 9)."""
-        if self.watcher is None:
-            self.append("system", "Start camera watch first, then enrol the face in view.")
-            return
-        import tkinter.simpledialog as sd
-        name = sd.askstring("Enroll face", "Whose face is on camera? Enter their name:")
-        if not name:
-            return
-        self.append("system", self.watcher.enrol_current(name))
-
+    # ------------------------------------------------ voice enrolment
     def enroll_voice_gui(self):
         if identity_mod is None:
             self.append("system", "identity.py not found.")
@@ -1554,163 +1263,11 @@ class OracleGUI:
         self.append("system", "Repair mode: Apollo Twin USB, won't turn on. Safety first: unplug it from wall and unit, do not open the power brick. Manual checks first: barrel fully inserted then twist to lock, power switch ON, wall socket confirmed with another device. PSU spec: 12VDC, 1.5A, center positive, 5.5/2.1 mm barrel.")
         self.append("system", "Next questions to answer in chat, one at a time: 1) Is the PSU original or replacement, and is the barrel locked? 2) Any LEDs at all when switched ON? Tell me those two, and I will follow with the next step for your exact result. Full step-by-step flow is in repair.py (python repair.py).")
         if repair_mod is not None:
-            self.append("system", "Tip: point the PIXY camera at the board and tap 'Look at board' and I will describe what I see - burnt marks, swollen caps, loose connectors.")
+            self.append("system", "Tip: describe what you see on the board in words — burnt marks, swollen caps, loose connectors — and I will work from that. (Camera board-look is Windows-only.)")
 
-    def look_at_board_gui(self):
-        if repair_mod is None:
-            self.append("system", "repair.py not found.")
-            return
-        def _run():
-            s = repair_mod.RepairSession("Apollo Twin USB", "won't turn on")
-            try:
-                s.look_at_board()
-                self.root.after(0, lambda: self.append("system", "Board look done - check the transcript above and the repairs/ snapshot. Tell me if that matches what you see, and point closer to any area you want re-checked."))
-            except Exception as e:
-                self.root.after(0, lambda: self.append("system", f"Board look failed: {e}"))
-        threading.Thread(target=_run, daemon=True).start()
 
-    def _run_pan_describe(self):
-        """Run the pan-and-describe sweep synchronously; call from a
-        worker thread. Returns the spoken description (or a plain
-        explanation when it could not be done). Progress lines are
-        posted to the chat as the sweep runs."""
-        if camera_mod is None:
-            return "I can't use the camera — camera.py is not available, or OpenCV is not installed."
-        # Reuse the watcher's controller when camera watch is on, so we
-        # do not fight a second open of the same camera.
-        controller = self.camera_controller
-        own = False
-        if controller is None:
-            controller = camera_mod.CameraController()
-            own = True
 
-        def _pause_tracking():
-            # Pause auto-tracking during the sweep so it does not fight
-            # the commanded pan; resume afterwards. The Mac Watcher has
-            # set_auto_track (auto-track defaults ON when watching).
-            watcher = self.watcher
-            if watcher is not None and hasattr(watcher, "set_auto_track"):
-                try:
-                    was_on = bool(getattr(watcher, "auto_track", False))
-                    watcher.set_auto_track(False)
 
-                    def _resume():
-                        if was_on:
-                            watcher.set_auto_track(True)
-                    return _resume
-                except Exception:
-                    return None
-            return None
-
-        try:
-            result = camera_mod.pan_and_describe(
-                controller=controller,
-                progress=lambda m: self._post_ui(
-                    lambda msg=m: self.append("system", msg)),
-                pause_tracking=_pause_tracking)
-            return result["description"]
-        except Exception as e:
-            return f"The pan-and-describe sweep failed: {e}."
-        finally:
-            if own:
-                try:
-                    controller.close()
-                except Exception:
-                    pass
-
-    def pan_describe_gui(self):
-        """'Pan & describe what you see' button: sweep in a thread,
-        then speak/show the full description."""
-        if self.busy:
-            self.append("system", "Hold on — I am still answering. Ask me to look around again in a moment.")
-            return
-        self.append("system", "Panning the camera left to right, then right to left, and describing everything I see...")
-        def _run():
-            desc = self._run_pan_describe()
-            self._post_ui(lambda: self._typewriter(desc))
-        threading.Thread(target=_run, daemon=True).start()
-
-    def _handle_camera_command(self, user_text, spoken=False):
-        """Local camera commands: 'track me', 'stop tracking', 'who is
-        that', 'enrol this person as <name>'. Returns True if handled
-        (no LLM call), False to fall through to the normal reply path.
-        Matching is case-insensitive; names keep the user's casing."""
-        low = user_text.strip().lower()
-        if not low:
-            return False
-        watcher = self.watcher
-
-        # "What do you see?" — pan-and-describe (2026-11-24): a camera
-        # command, not a chat question. Pan left->right then right->left
-        # and describe everything seen. Runs in a thread (the sweep
-        # takes ~a minute with vision); auto-track pauses during the
-        # sweep and resumes after, camera watch stays on throughout.
-        if (camera_mod is not None
-                and hasattr(camera_mod, "is_pan_describe_request")
-                and camera_mod.is_pan_describe_request(user_text)):
-            self.append("user", user_text + ("  [spoken]" if spoken else ""))
-            if self.busy:
-                self.append("system", "Hold on — I am still answering. Ask me to look around again in a moment.")
-                return True
-            self.append("system", "Panning the camera left to right, then right to left, and describing everything I see...")
-            def _run_pan():
-                desc = self._run_pan_describe()
-                self._post_ui(lambda: self._typewriter(desc))
-            threading.Thread(target=_run_pan, daemon=True).start()
-            return True
-
-        def _need_watcher():
-            if watcher is None:
-                self.append("user", user_text + ("  [spoken]" if spoken else ""))
-                self.append("system", "Start camera watch first, then I can do that.")
-                return False
-            return True
-
-        if low in ("track me", "track this person", "start tracking", "follow me"):
-            self.append("user", user_text + ("  [spoken]" if spoken else ""))
-            if not _need_watcher():
-                return True
-            self.auto_track_enabled = True
-            self._refresh_track_button()
-            self.append("system", watcher.track_me())
-            return True
-        if low.startswith("track ") and len(low) > 6:
-            # Ambiguous without a running camera ("track my package"):
-            # only treat it as a camera command when the watcher is on.
-            if watcher is None:
-                return False
-            self.append("user", user_text + ("  [spoken]" if spoken else ""))
-            name = user_text.strip()[6:].strip()
-            self.auto_track_enabled = True
-            self._refresh_track_button()
-            self.append("system", watcher.track_me(name))
-            return True
-        if low in ("stop tracking", "stop following", "stop following me"):
-            self.append("user", user_text + ("  [spoken]" if spoken else ""))
-            if not _need_watcher():
-                return True
-            self.auto_track_enabled = False
-            self._refresh_track_button()
-            self.append("system", watcher.stop_tracking())
-            self._on_track_update({})
-            return True
-        if low in ("who is this", "who is that", "who is that person",
-                   "who do you see", "who is on camera"):
-            self.append("user", user_text + ("  [spoken]" if spoken else ""))
-            if watcher is None:
-                self.append("system", "The camera isn't on — start camera watch and I'll tell you who I see.")
-            else:
-                self.append("system", watcher.track_status_text())
-            return True
-        for prefix in ("enrol this person as ", "enroll this person as "):
-            if low.startswith(prefix):
-                self.append("user", user_text + ("  [spoken]" if spoken else ""))
-                if not _need_watcher():
-                    return True
-                name = user_text.strip()[len(prefix):].strip()
-                self.append("system", watcher.enrol_current(name))
-                return True
-        return False
 
     def on_send(self):
         user_text = self.entry.get().strip()
@@ -1720,10 +1277,8 @@ class OracleGUI:
         self.handle_user_text(user_text)
 
     def handle_user_text(self, user_text, spoken=False):
-        # Camera tracking / face commands are handled locally, without
-        # calling the LLM (v1.0.8-mac, items 7 + 9).
-        if self._handle_camera_command(user_text, spoken=spoken):
-            return
+        # (Camera / tracking / face voice commands were removed with
+        # the PIXY features — Windows-only, 2026-11-24.)
         if self.busy:
             return
         self.busy = True

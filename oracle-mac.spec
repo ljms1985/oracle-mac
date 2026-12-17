@@ -40,9 +40,11 @@ a = Analysis(
         ('prints', 'prints'),
     ],
     hiddenimports=[
-        'agent', 'computer', 'voice', 'camera', 'monitor',
+        'agent', 'computer', 'voice', 'monitor',
         'email_alerts', 'identity', 'repair', 'design3d', 'security',
-        'memory_import', 'tracking', 'face_profiles',
+        'memory_import', 'workspace', 'noticer', 'self_model', 'goals', 'introspection',
+        # NOTE (2026-11-24): the three PIXY camera modules were
+        # removed — PIXY camera features are Windows-only now.
         'PIL', 'PIL.Image', 'PIL.ImageTk',
     ],
     hookspath=[],
@@ -91,6 +93,7 @@ app = BUNDLE(
     info_plist={
         'LSMinimumSystemVersion': '10.13',
         'NSMicrophoneUsageDescription': 'Oracle listens for your voice when always-listening is turned on in the GUI.',
-        'NSCameraUsageDescription': 'Oracle watches through your camera only when camera watch is started in the GUI.',
+        # No camera usage description: this Mac build has no camera
+        # features (PIXY is Windows-only, 2026-11-24).
     },
 )
