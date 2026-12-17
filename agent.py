@@ -283,7 +283,7 @@ def main():
             continue
 
         tool_list = "\n".join(f"- {name}: {desc}" for name, (_, desc) in TOOLS.items())
-        system = PERSONALITY + COMPUTER_SYSTEM_PROMPT + f"\nMEMORY: {json.dumps(memory)}\n\nTOOLS:\n{tool_list}\n\n" \
+        system = PERSONALITY + COMPUTER_SYSTEM_PROMPT + _sentience_context() + f"\nMEMORY: {json.dumps(memory)}\n\nTOOLS:\n{tool_list}\n\n" \
             "Reply in one of two ways:\n" \
             "1) Plain friendly text, if no tool is needed.\n" \
             "2) ONLY a JSON object like {\"thought\": \"...\", \"tool\": \"read_file\", " \
@@ -355,3 +355,34 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+# ---- Sentience modules (v1.1.0, ported from Windows; additive, never fatal) ----
+try:
+    from workspace import WORKSPACE as _GLOBAL_WORKSPACE
+    from noticer import NOTICER as _NOTICER
+    from self_model import SELF_MODEL as _SELF_MODEL
+    from goals import GOALS as _GOALS
+    from introspection import INTROSPECTION as _INTROSPECTION
+    SENTIENCE_OK = True
+    try:
+        _NOTICER.start()
+    except Exception:
+        pass
+except Exception:
+    SENTIENCE_OK = False
+
+def _sentience_context():
+    if not SENTIENCE_OK:
+        return ""
+    try:
+        parts = []
+        items = _GLOBAL_WORKSPACE.contents() if hasattr(_GLOBAL_WORKSPACE, "contents") else []
+        if items:
+            parts.append("IN MIND NOW: " + "; ".join(str(i.get("text", i))[:200] for i in items[:7]))
+        summary = _SELF_MODEL.daily_summary() if hasattr(_SELF_MODEL, "daily_summary") else ""
+        if summary:
+            parts.append("SELF: " + str(summary)[:500])
+        return ("\n" + "\n".join(parts) + "\n") if parts else ""
+    except Exception:
+        return ""
